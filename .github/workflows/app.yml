@@ -1,4 +1,4 @@
-name: news-app
+name: RFM
 
 on:
   schedule:
