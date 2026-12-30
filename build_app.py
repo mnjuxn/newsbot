@@ -4,6 +4,7 @@ import json
 import os
 import re
 import struct
+import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -111,10 +112,17 @@ def get_json(url, params, headers=None):
 
 
 def ask_ai(prompt):
-    raw = request("https://api.anthropic.com/v1/messages",
-                  data={"model": AI_MODEL, "max_tokens": 16000,
-                        "messages": [{"role": "user", "content": prompt}]},
-                  headers={"x-api-key": env("ANTHROPIC_API_KEY"), "anthropic-version": "2023-06-01"})
+    try:
+        raw = request("https://api.anthropic.com/v1/messages",
+                      data={"model": AI_MODEL, "max_tokens": 16000,
+                            "messages": [{"role": "user", "content": prompt}]},
+                      headers={"x-api-key": env("ANTHROPIC_API_KEY"), "anthropic-version": "2023-06-01"})
+    except urllib.error.HTTPError as err:
+        try:
+            reason = json.loads(err.read())["error"]["message"]
+        except Exception:
+            reason = ""
+        raise RuntimeError(f"{err.code} {reason}"[:200]) from None
     text = "".join(b.get("text", "") for b in json.loads(raw)["content"] if b["type"] == "text")
     return json.loads(text[text.index("["):text.rindex("]") + 1])
 
@@ -142,7 +150,8 @@ def classify(stocks, warnings):
                 if p["tone"] in ("호재", "중립", "악재") and 1 <= p["n"] <= len(batch):
                     cache[batch[p["n"] - 1]] = [p["tone"], str(p["why"])]
         except Exception as e:
-            warnings.append(f"AI 분류 실패 ({type(e).__name__})")
+            print(f"AI 분류 실패: {e}")
+            warnings.append(f"AI 분류 실패 ({e})")
             break
     for key, item in wanted.items():
         if key in cache:
@@ -168,7 +177,8 @@ def briefing(stocks, warnings):
             f'문자열 4개의 JSON 배열만 답해.\n\n{listing[:12000]}')
         return [str(x) for x in lines][:4]
     except Exception as e:
-        warnings.append(f"AI 요약 실패 ({type(e).__name__})")
+        print(f"AI 요약 실패: {e}")
+        warnings.append(f"AI 요약 실패 ({e})")
         return None
 
 
