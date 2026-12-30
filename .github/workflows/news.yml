@@ -1,4 +1,4 @@
-name: morning-news
+name: RFM-analysis
 
 on:
   schedule:
