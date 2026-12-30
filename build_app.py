@@ -15,6 +15,7 @@ from difflib import SequenceMatcher
 from email.utils import parsedate_to_datetime
 
 DAYS = 7            # 그래프에 보여줄 기간
+KEEP_DAYS = 60      # 지난 뉴스를 보관하는 기간
 PER_STOCK = 5       # 종목당 뉴스 수 (최근 24시간)
 CACHE = ".cache/ai.json"  # 이미 분류한 제목은 다시 묻지 않습니다(비용 절약)
 TRUSTED = [
@@ -443,6 +444,7 @@ footer{font-size:12px;color:#565D6B;line-height:1.5}
 <section class="top"><h2>__TITLE__</h2>__TOP__</section>
 <section><h2>최근 7일 호재·악재 기사 수</h2><small>빨강 호재 · 파랑 악재</small><div class="week">__WEEK__</div></section>
 <div class="tabs"><button aria-pressed="true">전체</button><button aria-pressed="false">호재</button><button aria-pressed="false">중립</button><button aria-pressed="false">악재</button></div>
+<a href="history.html">📚 지난 뉴스 보기 →</a>
 <small>종목을 누르면 주가·증권사 의견·공시·뉴스가 열립니다.</small>
 __STOCKS__
 <footer>__NOTES__<p>__METHOD__ 매매 추천이 아니니 원문과 공시를 확인하세요.</p></footer>
@@ -481,12 +483,87 @@ def write_icon(path, size=192):
                 + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
 
 
+def old_archive():
+    """지난번에 올린 앱에서 쌓인 뉴스를 가져옵니다. 처음이면 빈 목록."""
+    if "/" not in env("GITHUB_REPOSITORY"):
+        return []
+    owner, repo = env("GITHUB_REPOSITORY").split("/", 1)
+    url = f"https://{owner.lower()}.github.io/{repo}/archive.json?t={int(time.time())}"
+    for attempt in range(3):
+        try:
+            return json.loads(request(url))
+        except urllib.error.HTTPError as err:
+            if err.code == 404:
+                return []
+        except Exception:
+            pass
+        time.sleep(5)
+    # 못 읽었는데 그대로 올리면 기록이 지워지므로 멈춥니다.
+    raise SystemExit("지난 뉴스를 읽지 못했습니다. 이전 화면을 그대로 둡니다.")
+
+
+def merge_archive(old, stocks, now):
+    saved = {(r["stock"], r["title"]): r for r in old}
+    for s in stocks:
+        for i in s["all"]:
+            key = (s["name"], i["title"])
+            by_word = i["why"].startswith("제목에 ") or i["why"] == "뚜렷한 단어가 없음"
+            if key not in saved or not by_word:  # AI 판단은 단어 판단으로 덮지 않음
+                saved[key] = {"stock": s["name"], "title": i["title"], "url": i["url"], "source": i["source"],
+                              "time": int(i["time"].timestamp()), "tone": i["tone"], "why": i["why"]}
+    limit = now.timestamp() - KEEP_DAYS * 86400
+    return sorted((r for r in saved.values() if r["time"] >= limit), key=lambda r: r["time"], reverse=True)
+
+
+HISTORY = """<!doctype html>
+<html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<title>지난 뉴스</title>
+<style>
+body{margin:0;background:#F4F5F7;color:#1B1F27;font-family:system-ui,sans-serif;word-break:keep-all;overflow-wrap:anywhere}
+main{max-width:480px;margin:0 auto;padding:20px 16px 32px;display:flex;flex-direction:column;gap:10px}
+h1{margin:0;font-size:24px}a{color:#1B1F27;font-weight:600;font-size:14px;text-decoration:none;line-height:1.45}
+select{min-height:44px;font-size:16px;border-radius:12px;padding:0 10px}
+details{background:#fff;border-radius:14px;padding:4px 16px}summary{min-height:44px;line-height:44px;font-weight:700;cursor:pointer}
+.row{display:flex;flex-direction:column;gap:4px;border-top:1px solid #E9EBEF;padding:8px 0}
+small{color:#565D6B;font-size:12px}
+</style></head><body><main>
+<a href="./">← 오늘 뉴스</a><h1>지난 뉴스</h1>
+<select id="stock" aria-label="종목 선택"><option value="">전체 종목</option></select>
+<div id="list" style="display:flex;flex-direction:column;gap:10px">불러오는 중…</div>
+</main>
+<script>
+var rows=[],sel=document.getElementById("stock"),list=document.getElementById("list");
+function el(tag,text,parent){var e=document.createElement(tag);if(text)e.textContent=text;parent.appendChild(e);return e}
+function day(t){return new Date(t*1000).toLocaleDateString("ko-KR",{timeZone:"Asia/Seoul",month:"long",day:"numeric",weekday:"short"})}
+function show(){list.textContent="";var groups={},order=[];
+rows.forEach(function(r){if(sel.value&&r.stock!=sel.value)return;var d=day(r.time);
+if(!groups[d]){groups[d]=[];order.push(d)}groups[d].push(r)});
+order.forEach(function(d,n){var box=el("details","",list);el("summary",d+" · "+groups[d].length+"건",box);
+function fill(){if(box.dataset.done)return;box.dataset.done=1;groups[d].forEach(function(r){
+var row=el("div","",box);row.className="row";el("small",r.stock+" · "+r.tone+" · "+r.source,row);
+var a=el("a",r.title,row);if(/^https?:/.test(r.url))a.href=r.url;a.target="_blank";a.rel="noopener noreferrer";
+el("small",r.why,row)})}
+box.addEventListener("toggle",fill);if(n==0){box.open=true;fill()}});
+if(!order.length)list.textContent="저장된 뉴스가 없습니다."}
+fetch("archive.json",{cache:"no-store"}).then(function(r){return r.json()}).then(function(data){rows=data;
+Array.from(new Set(rows.map(function(r){return r.stock}))).sort().forEach(function(n){el("option",n,sel)});
+sel.onchange=show;show()}).catch(function(){list.textContent="불러오지 못했습니다. 새로고침해 주세요."});
+</script></body></html>
+"""
+
+
 def main():
     now = datetime.now(timezone.utc)
     stocks, warnings = collect(load_companies(), now)
     ai = classify(stocks, warnings)
     brief = briefing(sorted(stocks, key=lambda s: len(s["today"]), reverse=True), warnings)
+    archive = merge_archive(old_archive(), stocks, now)
     os.makedirs("site", exist_ok=True)
+    with open("site/archive.json", "w", encoding="utf-8") as f:
+        json.dump(archive, f, ensure_ascii=False)
+    with open("site/history.html", "w", encoding="utf-8") as f:
+        f.write(HISTORY)
     with open("site/index.html", "w", encoding="utf-8") as f:
         f.write(render(stocks, warnings, brief, ai, now))
     with open("site/manifest.json", "w", encoding="utf-8") as f:
