@@ -16,7 +16,6 @@ from email.utils import parsedate_to_datetime
 
 DAYS = 7            # 그래프에 보여줄 기간
 KEEP_DAYS = 60      # 지난 뉴스를 보관하는 기간
-PER_STOCK = 5       # 종목당 뉴스 수 (최근 24시간)
 CACHE = ".cache/ai.json"  # 이미 분류한 제목은 다시 묻지 않습니다(비용 절약)
 TRUSTED = [
     "연합뉴스", "연합인포맥스", "한국경제", "매일경제", "서울경제", "머니투데이",
@@ -364,8 +363,9 @@ def stock_block(s):
     news = "".join(
         f'<div class="row news" data-tone="{i["tone"]}"><div><span class="t{TONES.index(i["tone"])}">{i["tone"]}</span> '
         f'<small>{e(i["source"])} · {when(i["time"])}</small></div>{link(i["url"], i["title"])}'
-        f'<small>판단 이유: {e(i["why"])}</small></div>' for i in s["today"][:PER_STOCK])
+        f'<small>판단 이유: {e(i["why"])}</small></div>' for i in s["today"])
     body += "<h3>오늘 뉴스</h3>" + (news or "<p>최근 24시간 새 뉴스가 없습니다.</p>")
+    body += '<h3>지난 뉴스</h3><div class="past"></div>'
     return (f'<details class="stock" id="{e(s["name"])}"><summary><div class="line"><strong>{e(s["name"])}</strong>{price}</div>'
             f'<div class="line"><span class="meter" aria-label="호재 {c[0]}, 중립 {c[1]}, 악재 {c[2]}">{seg}</span>'
             f'<small>뉴스 {len(s["today"])}건</small></div></summary><div class="body">{body}</div></details>')
@@ -421,6 +421,8 @@ small{color:#565D6B;font-size:12px}
 section,.stock{background:#fff;border-radius:16px;padding:16px;display:flex;flex-direction:column;gap:8px}
 .stock{display:block}
 .top{background:#1B1F27;color:#fff;font-size:14px;line-height:1.55}
+h4{margin:8px 0 0;font-size:13px;background:#EEF0F3;border-radius:8px;padding:6px 10px}
+.past{display:flex;flex-direction:column;gap:8px}
 summary{cursor:pointer;list-style:none;display:flex;flex-direction:column;gap:8px;min-height:44px}
 .line{display:flex;align-items:center;gap:8px;font-size:14px}.line strong{margin-right:auto;font-size:15px}
 .up{color:#B4232A}.down{color:#1D4FA8}
@@ -444,16 +446,33 @@ footer{font-size:12px;color:#565D6B;line-height:1.5}
 <section class="top"><h2>__TITLE__</h2>__TOP__</section>
 <section><h2>최근 7일 호재·악재 기사 수</h2><small>빨강 호재 · 파랑 악재</small><div class="week">__WEEK__</div></section>
 <div class="tabs"><button aria-pressed="true">전체</button><button aria-pressed="false">호재</button><button aria-pressed="false">중립</button><button aria-pressed="false">악재</button></div>
-<a href="history.html">📚 지난 뉴스 보기 →</a>
 <small>종목을 누르면 주가·증권사 의견·공시·뉴스가 열립니다.</small>
 __STOCKS__
 <footer>__NOTES__<p>__METHOD__ 매매 추천이 아니니 원문과 공시를 확인하세요.</p></footer>
 </main>
 <script>
+var tone="전체",saved=null;
+function el(tag,text,parent){var e=document.createElement(tag);if(text)e.textContent=text;parent.appendChild(e);return e}
+function filter(){document.querySelectorAll(".news").forEach(function(n){n.hidden=tone!="전체"&&n.dataset.tone!=tone})}
+function past(box){var target=box.querySelector(".past");if(target.dataset.done)return;target.dataset.done=1;
+target.textContent="불러오는 중…";
+saved=saved||fetch("archive.json",{cache:"no-store"}).then(function(r){return r.json()});
+saved.then(function(rows){target.textContent="";var days=new Map();
+rows.forEach(function(r){if(r.stock!=box.id||r.time>=__BUILT__-86400)return;
+var d=new Date(r.time*1000).toLocaleDateString("ko-KR",{timeZone:"Asia/Seoul",month:"long",day:"numeric",weekday:"short"});
+if(!days.has(d))days.set(d,[]);days.get(d).push(r)});
+days.forEach(function(items,d){el("h4",d+" · "+items.length+"건",target);items.forEach(function(r){
+var row=el("div","",target);row.className="row news";row.dataset.tone=r.tone;
+el("span",r.tone,el("div","",row)).className="t"+["호재","중립","악재"].indexOf(r.tone);el("small"," "+r.source,row.firstChild);
+var a=el("a",r.title,row);if(/^https?:/.test(r.url))a.href=r.url;a.target="_blank";a.rel="noopener noreferrer";
+el("small","판단 이유: "+r.why,row)})});
+if(!days.size)el("p","아직 저장된 지난 뉴스가 없습니다.",target);filter()})
+.catch(function(){saved=null;delete target.dataset.done;target.textContent="지난 뉴스를 불러오지 못했습니다. 다시 열어 주세요."})}
+document.querySelectorAll(".stock").forEach(function(box){box.addEventListener("toggle",function(){if(box.open)past(box)})});
 var buttons=document.querySelectorAll("[aria-pressed]");
-buttons.forEach(function(b){b.onclick=function(){var t=b.textContent;
+buttons.forEach(function(b){b.onclick=function(){var t=tone=b.textContent;
 buttons.forEach(function(x){x.setAttribute("aria-pressed",x==b)});
-document.querySelectorAll(".news").forEach(function(n){n.hidden=t!="전체"&&n.dataset.tone!=t});
+filter();
 document.querySelectorAll(".stock").forEach(function(s){s.hidden=t!="전체"&&!s.querySelector('.news[data-tone="'+t+'"]')})}});
 document.addEventListener("visibilitychange",function(){
 if(!document.hidden&&Date.now()/1000-__BUILT__>3600&&Date.now()-(window.opened||0)>600000)location.reload()});
@@ -515,44 +534,6 @@ def merge_archive(old, stocks, now):
     return sorted((r for r in saved.values() if r["time"] >= limit), key=lambda r: r["time"], reverse=True)
 
 
-HISTORY = """<!doctype html>
-<html lang="ko"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
-<title>지난 뉴스</title>
-<style>
-body{margin:0;background:#F4F5F7;color:#1B1F27;font-family:system-ui,sans-serif;word-break:keep-all;overflow-wrap:anywhere}
-main{max-width:480px;margin:0 auto;padding:20px 16px 32px;display:flex;flex-direction:column;gap:10px}
-h1{margin:0;font-size:24px}a{color:#1B1F27;font-weight:600;font-size:14px;text-decoration:none;line-height:1.45}
-select{min-height:44px;font-size:16px;border-radius:12px;padding:0 10px}
-details{background:#fff;border-radius:14px;padding:4px 16px}summary{min-height:44px;line-height:44px;font-weight:700;cursor:pointer}
-.row{display:flex;flex-direction:column;gap:4px;border-top:1px solid #E9EBEF;padding:8px 0}
-small{color:#565D6B;font-size:12px}
-</style></head><body><main>
-<a href="./">← 오늘 뉴스</a><h1>지난 뉴스</h1>
-<select id="stock" aria-label="종목 선택"><option value="">전체 종목</option></select>
-<div id="list" style="display:flex;flex-direction:column;gap:10px">불러오는 중…</div>
-</main>
-<script>
-var rows=[],sel=document.getElementById("stock"),list=document.getElementById("list");
-function el(tag,text,parent){var e=document.createElement(tag);if(text)e.textContent=text;parent.appendChild(e);return e}
-function day(t){return new Date(t*1000).toLocaleDateString("ko-KR",{timeZone:"Asia/Seoul",month:"long",day:"numeric",weekday:"short"})}
-function show(){list.textContent="";var groups={},order=[];
-rows.forEach(function(r){if(sel.value&&r.stock!=sel.value)return;var d=day(r.time);
-if(!groups[d]){groups[d]=[];order.push(d)}groups[d].push(r)});
-order.forEach(function(d,n){var box=el("details","",list);el("summary",d+" · "+groups[d].length+"건",box);
-function fill(){if(box.dataset.done)return;box.dataset.done=1;groups[d].forEach(function(r){
-var row=el("div","",box);row.className="row";el("small",r.stock+" · "+r.tone+" · "+r.source,row);
-var a=el("a",r.title,row);if(/^https?:/.test(r.url))a.href=r.url;a.target="_blank";a.rel="noopener noreferrer";
-el("small",r.why,row)})}
-box.addEventListener("toggle",fill);if(n==0){box.open=true;fill()}});
-if(!order.length)list.textContent="저장된 뉴스가 없습니다."}
-fetch("archive.json",{cache:"no-store"}).then(function(r){return r.json()}).then(function(data){rows=data;
-Array.from(new Set(rows.map(function(r){return r.stock}))).sort().forEach(function(n){el("option",n,sel)});
-sel.onchange=show;show()}).catch(function(){list.textContent="불러오지 못했습니다. 새로고침해 주세요."});
-</script></body></html>
-"""
-
-
 def main():
     now = datetime.now(timezone.utc)
     stocks, warnings = collect(load_companies(), now)
@@ -562,8 +543,6 @@ def main():
     os.makedirs("site", exist_ok=True)
     with open("site/archive.json", "w", encoding="utf-8") as f:
         json.dump(archive, f, ensure_ascii=False)
-    with open("site/history.html", "w", encoding="utf-8") as f:
-        f.write(HISTORY)
     with open("site/index.html", "w", encoding="utf-8") as f:
         f.write(render(stocks, warnings, brief, ai, now))
     with open("site/manifest.json", "w", encoding="utf-8") as f:
