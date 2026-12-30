@@ -4,6 +4,7 @@ import json
 import os
 import re
 import struct
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -60,7 +61,17 @@ def request(url, data=None, headers=None):
 def from_google(keywords, korean, site="", extra=""):
     q = f'"{keywords[0]}" {extra} when:{DAYS}d' + (f" site:{site}" if site else "")
     locale = {"hl": "ko", "gl": "KR", "ceid": "KR:ko"} if korean else {"hl": "en-US", "gl": "US", "ceid": "US:en"}
-    root = ET.fromstring(request("https://news.google.com/rss/search?" + urllib.parse.urlencode({"q": q, **locale})))
+    url = "https://news.google.com/rss/search?" + urllib.parse.urlencode({"q": q, **locale})
+    for attempt in range(3):  # 가끔 실패해서 잠깐 쉬고 다시 시도
+        try:
+            time.sleep(0.5)
+            root = ET.fromstring(request(url))
+            break
+        except Exception as err:
+            if attempt == 2:
+                print(f"뉴스 요청 실패: {type(err).__name__} {getattr(err, 'code', '')}")
+                raise
+            time.sleep(3 * (attempt + 1))
     words = [w.replace(" ", "").lower() for w in keywords]
     items = []
     for node in root.iter("item"):
