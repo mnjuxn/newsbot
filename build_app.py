@@ -228,6 +228,12 @@ def dart_list(warnings):
     return rows
 
 
+def is_report(title):
+    """제목에 증권사 의견을 뜻하는 말이 있는 기사만"""
+    return bool(re.search(r"목표\s?주?가|목표가|투자\s?의견|[가-힣A-Za-z]+證|증권[,“”\"' ]|price target|\brating|upgrade|downgrade|analyst",
+                          title, re.I))
+
+
 def collect(companies, now):
     stocks, warnings, ok = [], [], 0
     failed = set()
@@ -251,7 +257,8 @@ def collect(companies, now):
         price, opinion, reports = None, None, []
         try:
             extra = "목표주가" if korean else "price target"
-            reports = dedupe(from_google(keywords, korean, extra=extra), 0.6)[:4]
+            found = [i for i in from_google(keywords, korean, extra=extra) if is_report(i["title"])]
+            reports = dedupe(found, 0.6)[:4]
         except Exception as e:
             print(f"{name}: 증권사 기사 실패 ({type(e).__name__})")
         try:
