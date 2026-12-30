@@ -1,0 +1,24 @@
+name: LIVE
+# 실시간 중계 서버 올리기. Secrets를 넣은 뒤 Run workflow 로 실행합니다.
+on:
+  workflow_dispatch:
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: live
+          secrets: |
+            KIS_APP_KEY
+            KIS_APP_SECRET
+            LIVE_PASSWORD
+        env:
+          KIS_APP_KEY: ${{ secrets.KIS_APP_KEY }}
+          KIS_APP_SECRET: ${{ secrets.KIS_APP_SECRET }}
+          LIVE_PASSWORD: ${{ secrets.LIVE_PASSWORD }}

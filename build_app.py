@@ -340,6 +340,43 @@ def chart(stock):
             f'<g font-size="10" text-anchor="middle" fill="#565D6B">{labels}</g></svg>')
 
 
+SCREENS = {"삼성전자": "005930"}  # 전용 화면(탭·실시간 차트)을 쓰는 종목
+
+
+def screen_block(s, head):
+    """종목 전용 화면: 주가 / 오늘 / 지난 / 증권사·공시"""
+    code = SCREENS[s["name"]]
+    news = "".join(
+        f'<div class="row news" data-tone="{i["tone"]}"><div><span class="t{TONES.index(i["tone"])}">{i["tone"]}</span> '
+        f'<small>{e(i["source"])} · {when(i["time"])}</small></div>{link(i["url"], i["title"])}'
+        f'<details class="why"><summary>판단 이유</summary><small>{e(i["why"])}</small></details></div>'
+        for i in s["today"])
+    more = ""
+    if s["opinion"]:
+        month, buy, hold, sell = s["opinion"]
+        more += f"<h3>애널리스트 의견 ({month})</h3><p>매수 {buy}명 · 보유 {hold}명 · 매도 {sell}명</p>"
+    more += "".join(
+        f'<div class="row card">{link(i["url"], i["title"])}<small>{e(i["source"])} · {when(i["time"])}</small></div>'
+        for i in s["reports"])
+    more += "".join(
+        '<div class="row card">{}<small>공시 · {}</small></div>'.format(
+            link("https://dart.fss.or.kr/dsaf001/main.do?rcpNo=" + d["rcept_no"], d["report_nm"].strip()),
+            e(d["rcept_dt"])) for d in s["filings"])
+    return (f'<div class="stock" id="{e(s["name"])}" data-code="{code}"><button class="open">{head}</button>'
+            f'<div class="screen" hidden><div class="wrap">'
+            f'<div class="bar"><button class="back">← 뒤로</button><strong>{e(s["name"])}</strong></div>'
+            '<div class="tabs four" role="tablist"><button data-tab="price" aria-selected="true">주가</button>'
+            '<button data-tab="today" aria-selected="false">오늘</button><button data-tab="past" aria-selected="false">지난</button>'
+            '<button data-tab="more" aria-selected="false">증권사·공시</button></div>'
+            f'<section class="panel" data-panel="price"><div class="live"></div>'
+            f'<a class="big" href="https://m.stock.naver.com/domestic/stock/{code}/total" target="_blank" '
+            f'rel="noopener noreferrer">네이버 증권에서 현재 주가 보기</a>{chart(s)}<div class="setup"></div></section>'
+            f'<section class="panel" data-panel="today" hidden><div class="list">{news or "<p>최근 24시간 새 뉴스가 없습니다.</p>"}</div></section>'
+            '<section class="panel" data-panel="past" hidden><div class="days"></div><div class="list past"></div></section>'
+            f'<section class="panel" data-panel="more" hidden><div class="list">{more or "<p>최근 기사나 공시가 없습니다.</p>"}</div></section>'
+            '</div></div></div>')
+
+
 def stock_block(s):
     p, c = s["price"], count(s["today"])
     price = ""
@@ -347,6 +384,11 @@ def stock_block(s):
         cls = "up" if p["change"] > 0 else "down" if p["change"] < 0 else ""
         price = f'<b class="{cls}">{p["price"]} {p["change"]:+.2f}%</b><small>{p["date"]}</small>'
     seg = "".join(f'<i class="c{k}" style="flex:{v}"></i>' for k, v in enumerate(c) if v)
+    head = (f'<div class="line"><strong>{e(s["name"])}</strong>{price}</div>'
+            f'<div class="line"><span class="meter" aria-label="호재 {c[0]}, 중립 {c[1]}, 악재 {c[2]}">{seg}</span>'
+            f'<small>뉴스 {len(s["today"])}건</small></div>')
+    if s["name"] in SCREENS:
+        return screen_block(s, head)
     body = chart(s)
     if s["opinion"]:
         month, buy, hold, sell = s["opinion"]
@@ -366,9 +408,7 @@ def stock_block(s):
         f'<small>판단 이유: {e(i["why"])}</small></div>' for i in s["today"])
     body += "<h3>오늘 뉴스</h3>" + (news or "<p>최근 24시간 새 뉴스가 없습니다.</p>")
     body += '<h3>지난 뉴스</h3><div class="past"></div>'
-    return (f'<details class="stock" id="{e(s["name"])}"><summary><div class="line"><strong>{e(s["name"])}</strong>{price}</div>'
-            f'<div class="line"><span class="meter" aria-label="호재 {c[0]}, 중립 {c[1]}, 악재 {c[2]}">{seg}</span>'
-            f'<small>뉴스 {len(s["today"])}건</small></div></summary><div class="body">{body}</div></details>')
+    return f'<details class="stock" id="{e(s["name"])}"><summary>{head}</summary><div class="body">{body}</div></details>'
 
 
 def render(stocks, warnings, brief, ai, now):
@@ -400,7 +440,8 @@ def render(stocks, warnings, brief, ai, now):
               "호재·악재는 일부 또는 전부를 제목 속 단어로 대충 나눈 것이라 틀릴 수 있습니다.")
 
     values = {"STAMP": stamp, "BUILT": str(int(now.timestamp())), "TITLE": title, "TOP": top, "WEEK": week,
-              "STOCKS": "".join(stock_block(s) for s in ordered), "NOTES": notes, "METHOD": method}
+              "STOCKS": "".join(stock_block(s) for s in ordered), "SCREENJS": SCREEN_JS.replace("__BUILT__", str(int(now.timestamp()))),
+              "NOTES": notes, "METHOD": method}
     return re.sub(r"__([A-Z]+)__", lambda m: values[m.group(1)], TEMPLATE)
 
 
@@ -441,6 +482,26 @@ svg{width:100%}
 .tabs button[aria-pressed=true]{background:#1B1F27;color:#fff}
 [hidden]{display:none!important}
 footer{font-size:12px;color:#565D6B;line-height:1.5}
+.open{display:flex;flex-direction:column;gap:8px;width:100%;min-height:44px;border:0;background:none;padding:0;font:inherit;color:inherit;text-align:left;cursor:pointer}
+.open .line{width:100%}
+.screen{position:fixed;inset:0;z-index:5;background:#F4F5F7;overflow:auto;overscroll-behavior:contain}
+.wrap{max-width:480px;margin:0 auto;padding:12px 16px 32px;display:flex;flex-direction:column;gap:12px}
+.bar{display:flex;align-items:center;gap:12px}.bar strong{font-size:20px}
+button{font:inherit}
+.back,.pager button,.days button,.seg button{min-height:44px;min-width:44px;border:1px solid #C5C9D1;border-radius:22px;background:#fff;color:#1B1F27;padding:0 14px}
+.tabs.four{gap:6px}.four button{font-size:13px;padding:0 4px}
+.tabs button[aria-selected=true],.days button[aria-pressed=true],.seg button[aria-pressed=true]{background:#1B1F27;color:#fff}
+.list{display:flex;flex-direction:column;gap:8px}
+.off{display:none!important}
+.pager{display:flex;align-items:center;justify-content:center;gap:16px}
+.days{display:flex;gap:6px;overflow-x:auto}.days button{flex:none;font-size:13px}
+.why summary{display:block;font-size:12px;color:#565D6B;min-height:28px;line-height:28px}
+.big{display:block;text-align:center;background:#1B1F27;color:#fff;border-radius:12px;padding:14px}
+.quote{font-size:28px;font-weight:800}.quote small{font-size:14px;font-weight:700;margin-left:8px;color:inherit}
+.seg{display:flex;gap:8px}.chart{height:320px}
+.live{display:flex;flex-direction:column;gap:8px}
+input{min-height:44px;border:1px solid #C5C9D1;border-radius:10px;padding:0 12px;font-size:16px}
+.text{border:0;background:none;color:#565D6B;text-decoration:underline;min-height:44px;font-size:12px}
 </style></head><body><main>
 <header><small>__STAMP__</small><h1>오늘의 종목 뉴스</h1></header>
 <section class="top"><h2>__TITLE__</h2>__TOP__</section>
@@ -468,8 +529,8 @@ var a=el("a",r.title,row);if(/^https?:/.test(r.url))a.href=r.url;a.target="_blan
 el("small","판단 이유: "+r.why,row)})});
 if(!days.size)el("p","아직 저장된 지난 뉴스가 없습니다.",target);filter()})
 .catch(function(){saved=null;delete target.dataset.done;target.textContent="지난 뉴스를 불러오지 못했습니다. 다시 열어 주세요."})}
-document.querySelectorAll(".stock").forEach(function(box){box.addEventListener("toggle",function(){if(box.open)past(box)})});
-var buttons=document.querySelectorAll("[aria-pressed]");
+document.querySelectorAll("details.stock").forEach(function(box){box.addEventListener("toggle",function(){if(box.open)past(box)})});
+var buttons=document.querySelectorAll("main>.tabs button");
 buttons.forEach(function(b){b.onclick=function(){var t=tone=b.textContent;
 buttons.forEach(function(x){x.setAttribute("aria-pressed",x==b)});
 filter();
@@ -477,7 +538,122 @@ document.querySelectorAll(".stock").forEach(function(s){s.hidden=t!="전체"&&!s
 document.addEventListener("visibilitychange",function(){
 if(!document.hidden&&Date.now()/1000-__BUILT__>3600&&Date.now()-(window.opened||0)>600000)location.reload()});
 window.opened=Date.now();
+__SCREENJS__
 </script></body></html>
+"""
+
+
+SCREEN_JS = r"""
+var CHART_LIB="https://cdn.jsdelivr.net/npm/lightweight-charts@4.2.3/dist/lightweight-charts.standalone.production.js";
+var current=null,socket=null,graph=null,retry=null;
+function store(value){try{if(value===undefined)return JSON.parse(localStorage.getItem("live"));
+if(value)localStorage.setItem("live",JSON.stringify(value));else localStorage.removeItem("live")}catch(x){return null}}
+function button(text,parent,click){var b=el("button",text,parent);b.type="button";b.onclick=click;return b}
+
+/* 긴 목록을 4개씩 넘겨 보기 */
+function pages(list){var cards=list.querySelectorAll(":scope>.row"),old=list.nextElementSibling,page=0,size=4;
+if(old&&old.className=="pager")old.remove();if(cards.length<=size){cards.forEach(function(c){c.classList.remove("off")});return}
+var bar=document.createElement("div");bar.className="pager";list.after(bar);var total=Math.ceil(cards.length/size);
+var prev=button("‹",bar,function(){go(page-1)}),label=el("span","",bar),next=button("›",bar,function(){go(page+1)});
+prev.setAttribute("aria-label","이전");next.setAttribute("aria-label","다음");
+function go(n){page=Math.max(0,Math.min(total-1,n));cards.forEach(function(c,i){c.classList.toggle("off",Math.floor(i/size)!=page)});
+label.textContent=(page+1)+" / "+total;prev.disabled=page==0;next.disabled=page==total-1}
+var x=null,y=null;list.ontouchstart=function(e){x=e.touches[0].clientX;y=e.touches[0].clientY};
+list.ontouchend=function(e){var dx=e.changedTouches[0].clientX-x,dy=e.changedTouches[0].clientY-y;
+if(Math.abs(dx)>60&&Math.abs(dx)>Math.abs(dy)*2)go(page+(dx<0?1:-1))};go(0)}
+
+/* 지난 뉴스: 날짜를 고르면 그날 것만 */
+function history_(box){var target=box.querySelector(".past"),chips=box.querySelector(".days");if(target.dataset.done)return;
+target.dataset.done=1;target.textContent="불러오는 중…";
+saved=saved||fetch("archive.json",{cache:"no-store"}).then(function(r){return r.json()});
+saved.then(function(rows){var days=new Map();rows.forEach(function(r){if(r.stock!=box.id||r.time>=__BUILT__-86400)return;
+var d=new Date(r.time*1000).toLocaleDateString("ko-KR",{timeZone:"Asia/Seoul",month:"numeric",day:"numeric",weekday:"short"});
+if(!days.has(d))days.set(d,[]);days.get(d).push(r)});chips.textContent="";
+if(!days.size){target.textContent="아직 저장된 지난 뉴스가 없습니다.";return}
+days.forEach(function(items,d){var b=button(d,chips,function(){show(b,items)});if(chips.children.length==1)show(b,items)});
+function show(chip,items){chips.querySelectorAll("button").forEach(function(x){x.setAttribute("aria-pressed",x==chip)});
+target.textContent="";items.forEach(function(r){var row=el("div","",target);row.className="row news";
+var head=el("div","",row);el("span",r.tone,head).className="t"+["호재","중립","악재"].indexOf(r.tone);el("small"," "+r.source,head);
+var a=el("a",r.title,row);if(/^https?:/.test(r.url))a.href=r.url;a.target="_blank";a.rel="noopener noreferrer";
+var why=el("details","",row);why.className="why";el("summary","판단 이유",why);el("small",r.why,why)});pages(target)}})
+.catch(function(){saved=null;delete target.dataset.done;target.textContent="지난 뉴스를 불러오지 못했습니다. 다시 열어 주세요."})}
+
+/* 실시간 차트 (설정한 기기에서만) */
+function stop(){clearTimeout(retry);if(socket){socket.onclose=null;socket.close();socket=null}
+if(graph){graph.chart.remove();graph=null}}
+function lib(done){if(window.LightweightCharts)return done();var s=document.createElement("script");s.src=CHART_LIB;
+s.onload=done;s.onerror=function(){s.remove();var n=current&&current.querySelector(".state");if(n)n.textContent="차트 도구를 불러오지 못했습니다."};
+document.head.appendChild(s)}
+function stamp(d,t){return Date.UTC(+d.slice(0,4),d.slice(4,6)-1,+d.slice(6,8),+(t||"00").slice(0,2),+(t||"0000").slice(2,4))/1000}
+function bar(time,v){return{time:time,open:v[0],high:v[1],low:v[2],close:v[3],volume:v[4]}}
+function volume(b){return{time:b.time,value:b.volume,color:b.close>=b.open?"#F0B8BB":"#B9CCEE"}}
+function draw(){var rows=graph.data[graph.mode];graph.candle.setData(rows);graph.volume.setData(rows.map(volume));
+graph.chart.timeScale().applyOptions({timeVisible:graph.mode=="minute"});graph.chart.timeScale().fitContent()}
+function live(box){var area=box.querySelector(".live");area.textContent="";var setup=store();settings(box,setup);if(!setup)return;
+var quote=el("div","",area);quote.className="quote";var state=el("small","연결 중…",area);state.className="state";
+var seg=el("div","",area);seg.className="seg";var holder=el("div","",area);holder.className="chart";
+var credit=el("a","차트: TradingView Lightweight Charts™",area);credit.href="https://www.tradingview.com/";credit.target="_blank";credit.style.fontSize="11px";
+function price(p,diff,rate){quote.textContent=p.toLocaleString()+"원";quote.className="quote "+(diff>0?"up":diff<0?"down":"");
+if(diff!==null)el("small",(diff>0?"▲":diff<0?"▼":"")+Math.abs(diff).toLocaleString()+" ("+rate.toFixed(2)+"%)",quote)}
+lib(function(){if(current!=box||!area.contains(holder))return;
+var chart=LightweightCharts.createChart(holder,{autoSize:true,layout:{background:{color:"#fff"},textColor:"#565D6B"},
+localization:{locale:"ko-KR"},rightPriceScale:{borderVisible:false},timeScale:{borderVisible:false}});
+graph={chart:chart,mode:"minute",data:{minute:[],day:[]},
+candle:chart.addCandlestickSeries({upColor:"#C8353D",downColor:"#1D4FA8",borderVisible:false,wickUpColor:"#C8353D",wickDownColor:"#1D4FA8",priceFormat:{type:"price",precision:0,minMove:1}}),
+volume:chart.addHistogramSeries({priceScaleId:"",priceFormat:{type:"volume"}})};
+graph.volume.priceScale().applyOptions({scaleMargins:{top:.8,bottom:0}});
+[["minute","1분"],["day","일"]].forEach(function(m){var b=button(m[1],seg,function(){graph.mode=m[0];
+seg.querySelectorAll("button").forEach(function(x){x.setAttribute("aria-pressed",x==b)});draw()});b.setAttribute("aria-pressed",m[0]=="minute")});
+connect()});
+function connect(){var ws;try{ws=socket=new WebSocket(setup.url)}catch(x){state.textContent="서버 주소가 잘못됐습니다.";return}
+ws.onopen=function(){ws.send(JSON.stringify({password:setup.password,code:box.dataset.code}))};
+ws.onmessage=function(e){if(!graph)return;var m=JSON.parse(e.data);
+if(m.type=="history"){graph.data.minute=m.minute.map(function(r){return bar(stamp(m.date,r[0]),r.slice(1))});
+graph.data.day=m.day.map(function(r){return bar(stamp(r[0]),r.slice(1))});draw();
+var days=graph.data.day,last=graph.data.minute[graph.data.minute.length-1]||days[days.length-1];
+if(last){var before=days.filter(function(d){return d.time<stamp(m.date||"19700101")}).pop(),diff=before?last.close-before.close:null;
+price(last.close,diff,before?diff/before.close*100:0)}
+state.textContent="연결됨 · 체결이 생기면 바로 바뀝니다"}
+else if(m.type=="tick"&&m.code==box.dataset.code){tick(m);price(m.price,m.diff,m.rate);
+state.textContent="실시간 · "+m.time.replace(/(..)(..)(..)/,"$1:$2:$3")}
+else if(m.type=="wait")state.textContent="다시 연결하는 중…";
+else if(m.type=="error")state.textContent=m.text};
+ws.onclose=function(e){if(socket!=ws)return;socket=null;
+if(e.code==4001){state.textContent="비밀번호가 맞지 않습니다. 아래에서 다시 설정해 주세요.";return}
+if(e.code==4002){state.textContent="여러 번 틀려 10분 동안 잠겼습니다.";return}
+state.textContent="연결이 끊겨 다시 시도합니다…";retry=setTimeout(connect,3000)}}
+function tick(m){[["minute",stamp(m.date,m.time)],["day",stamp(m.date)]].forEach(function(k){
+var rows=graph.data[k[0]],b=rows[rows.length-1];if(b&&k[1]<b.time)return;
+if(!b||b.time!=k[1]){b=bar(k[1],[m.price,m.price,m.price,m.price,0]);rows.push(b)}
+if(k[0]=="day"){b.open=m.open;b.high=m.high;b.low=m.low;b.volume=m.total}
+else{b.high=Math.max(b.high,m.price);b.low=Math.min(b.low,m.price);b.volume+=m.volume}
+b.close=m.price;if(graph.mode==k[0]){graph.candle.update(b);graph.volume.update(volume(b))}})}}
+
+function settings(box,setup){var area=box.querySelector(".setup");area.textContent="";
+if(setup){button("이 기기에서 실시간 끄기",area,function(){store(null);stop();live(box)}).className="text";return}
+button("내 기기에서 실시간 차트 켜기",area,function(){area.textContent="";var form=el("form","",area);form.className="list";
+var url=el("input","",form);url.placeholder="서버 주소 (…workers.dev)";url.required=true;url.autocapitalize="off";url.setAttribute("aria-label","서버 주소");
+var pw=el("input","",form);pw.type="password";pw.placeholder="내가 정한 비밀번호";pw.required=true;pw.setAttribute("aria-label","비밀번호");
+el("button","저장",form).className="big";form.onsubmit=function(e){e.preventDefault();
+var address=url.value.trim().replace(/^(https|wss):\/\//,"").replace(/\/+$/,"");
+store({url:"wss://"+address,password:pw.value});live(box)}}).className="text"}
+
+function tab(box,name){box.querySelectorAll("[data-tab]").forEach(function(b){b.setAttribute("aria-selected",b.dataset.tab==name)});
+box.querySelectorAll("[data-panel]").forEach(function(p){p.hidden=p.dataset.panel!=name});
+if(name=="past")history_(box);else box.querySelectorAll('[data-panel="'+name+'"] .list').forEach(pages)}
+function route(){var name="";try{name=decodeURIComponent(location.hash.slice(1))}catch(x){}
+var box=name&&document.getElementById(name);if(box&&!box.dataset.code)box=null;if(box==current)return;
+stop();if(current)current.querySelector(".screen").hidden=true;current=box;document.body.style.overflow=box?"hidden":"";
+if(box){box.querySelector(".screen").hidden=false;box.querySelectorAll(".news").forEach(function(n){n.hidden=false});tab(box,"price");live(box)}
+else filter()}
+var pushed=false;
+document.querySelectorAll(".stock[data-code]").forEach(function(box){
+box.querySelector(".open").onclick=function(){pushed=true;location.hash=encodeURIComponent(box.id)};
+box.querySelector(".back").onclick=function(){if(pushed){pushed=false;history.back()}else{history.replaceState(null,"",location.pathname);route()}};
+box.querySelectorAll("[data-tab]").forEach(function(b){b.onclick=function(){tab(box,b.dataset.tab)}})});
+addEventListener("hashchange",route);
+document.addEventListener("visibilitychange",function(){if(!current)return;if(document.hidden)stop();else live(current)});
+route();
 """
 
 
