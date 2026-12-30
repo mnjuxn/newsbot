@@ -16,9 +16,16 @@ from email.utils import parsedate_to_datetime
 HOURS = 24          # 최근 몇 시간 뉴스를 볼지
 MAX_ITEMS = 8       # 미국 종목: 최대 뉴스 개수
 MAX_ITEMS_KR = 3    # 국내 종목: 최대 뉴스 개수
+# 이 이름이 출처에 들어간 기사만 받습니다. 빼거나 더할 수 있습니다.
+TRUSTED = [
+    "연합뉴스", "연합인포맥스", "한국경제", "매일경제", "서울경제", "머니투데이",
+    "이데일리", "조선비즈", "chosunbiz", "파이낸셜뉴스", "헤럴드경제", "아시아경제",
+    "reuters", "bloomberg", "cnbc", "wall street journal", "financial times",
+    "barron", "marketwatch", "associated press", "ap news",
+    "investing.com",
+]
 AI_MODEL = "claude-haiku-5-5"
 
-INVESTING_RSS = "https://www.investing.com/rss/news_356.rss"
 KST = timezone(timedelta(hours=9))
 
 
@@ -82,27 +89,11 @@ def parse_date(text):
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
 
 
-def from_investing(keywords):
-    if not keywords:
-        return []
-    root = ET.fromstring(request(INVESTING_RSS))
-    pattern = re.compile(r"\b(" + "|".join(map(re.escape, keywords)) + r")\b", re.I)
-    items = []
-    for node in root.iter("item"):
-        title = (node.findtext("title") or "").strip()
-        link = (node.findtext("link") or "").strip()
-        date = node.findtext("pubDate")
-        if title and link and date and pattern.search(title):
-            items.append({"title": title, "url": link,
-                          "source": "Investing.com", "time": parse_date(date)})
-    return items
-
-
-def from_google_kr(keywords):
-    """국내 뉴스: 제목에 회사 이름이 들어간 것만 남깁니다."""
-    query = urllib.parse.urlencode({"q": f'"{keywords[0]}" when:1d',
-                                    "hl": "ko", "gl": "KR", "ceid": "KR:ko"})
-    root = ET.fromstring(request("https://news.google.com/rss/search?" + query))
+def from_google(keywords, site="", korean=True):
+    """Google 뉴스 검색. site를 주면 그 사이트 기사만. 제목에 회사 이름이 있는 것만 남깁니다."""
+    q = f'"{keywords[0]}" when:1d' + (f" site:{site}" if site else "")
+    locale = {"hl": "ko", "gl": "KR", "ceid": "KR:ko"} if korean else {"hl": "en-US", "gl": "US", "ceid": "US:en"}
+    root = ET.fromstring(request("https://news.google.com/rss/search?" + urllib.parse.urlencode({"q": q, **locale})))
     words = [w.replace(" ", "").lower() for w in keywords]
     items = []
     for node in root.iter("item"):
@@ -111,9 +102,15 @@ def from_google_kr(keywords):
         date = node.findtext("pubDate")
         source = (node.findtext("source") or "Google 뉴스").strip()
         title = title.removesuffix(f" - {source}")
+        if site:
+            source = "Investing.com" if "investing.com" in site else source
         if title and link and date and any(w in title.replace(" ", "").lower() for w in words):
             items.append({"title": title, "url": link, "source": source, "time": parse_date(date)})
     return items
+
+
+def is_trusted(source):
+    return any(name in source.lower() for name in TRUSTED)
 
 
 def dedupe(items, threshold=0.85):
@@ -156,19 +153,23 @@ def build_report(symbol, name, keywords, korean, now):
     since = now - timedelta(hours=HOURS)
     items, warnings = [], []
     if korean:
-        sources = {"Google 뉴스": lambda: from_google_kr(keywords)}
+        sources = {"Investing.com": lambda: from_google(keywords, "kr.investing.com"),
+                   "Google 뉴스": lambda: from_google(keywords)}
     else:
         sources = {"Finnhub": lambda: from_finnhub(symbol, since, now)}
         if keywords:
-            sources["Investing.com"] = lambda: from_investing(keywords)
+            sources["Google 뉴스"] = lambda: from_google(keywords, korean=False)
+            sources["Investing.com"] = lambda: from_google(keywords, "www.investing.com", korean=False)
     limit = MAX_ITEMS_KR if korean else MAX_ITEMS
     for label, fetch in sources.items():
         try:
             items += fetch()
         except Exception as e:
             warnings.append(f"⚠️ {label} 가져오기 실패 ({type(e).__name__})")
-    recent = [i for i in items if since <= i["time"] <= now + timedelta(minutes=10)]
+    recent = [i for i in items
+              if since <= i["time"] <= now + timedelta(minutes=10) and is_trusted(i["source"])]
     items = dedupe(recent, 0.6 if korean else 0.85)
+    items.sort(key=lambda x: "investing.com" not in x["source"].lower())  # 인베스팅 우선
 
     title = name if korean else f"{name} ({symbol})"
     lines = [f"📰 <b>{html.escape(title)}</b> · {now.astimezone(KST):%m/%d %H:%M} 기준 최근 {HOURS}시간"]
